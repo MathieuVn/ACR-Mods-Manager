@@ -311,12 +311,22 @@ fn build_stages(
         for &i in &containers {
             mods[i].hosts_levels = true;
         }
-        let image = ["TrackImage", "Map"].iter().find_map(|field| {
-            let row = track.db_ref(field)?;
-            let package = find_row(stock, added, TableKind::TracksTextures, row)?.soft_package("Asset")?;
+        let in_mods = |package: &Name| {
             let key = package.text.to_lowercase();
             let container = (0..mods.len()).find(|&i| mods[i].packages.contains(&key))?;
             Some((container, package.text.clone()))
+        };
+        // The rally plate (location logo) first, then the stage's own backdrop or map.
+        let plate = loc_row
+            .and_then(|l| l.db_ref("Logo"))
+            .and_then(|row| find_row(stock, added, TableKind::TracksLocationsLogos, row))
+            .and_then(|r| r.soft_package("Asset"))
+            .and_then(in_mods);
+        let image = plate.or_else(|| {
+            ["TrackImage", "Map"].iter().find_map(|field| {
+                let row = track.db_ref(field)?;
+                in_mods(find_row(stock, added, TableKind::TracksTextures, row)?.soft_package("Asset")?)
+            })
         });
         stages.push(Stage {
             id: id.clone(),

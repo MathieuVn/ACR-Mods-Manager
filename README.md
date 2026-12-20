@@ -16,7 +16,7 @@ The app reads every mod's copy, keeps the rows each one adds, and writes one mer
 
 - The game folder is found through Steam; use **Change…** otherwise.
 - Every stage found in `Paks` and `Paks/~mods` (including subfolders) is listed with its picture, rally, variants,
-  length and country. The picture is the mod's own backdrop, or its track map when it borrows a stock backdrop;
+  length and country. The picture is the rally plate, or the stage's own backdrop or map when the mod ships no plate;
   hover it to see it larger.
 - Uncheck a stage to leave it out of the menu. Its files stay on disk.
 - **Delete** removes a stage's files. Stages packed in the same container go with it (the dialog lists them), as does
