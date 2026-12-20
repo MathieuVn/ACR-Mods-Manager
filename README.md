@@ -1,3 +1,5 @@
+![ACR Mods Manager](assets/banner.png)
+
 # ACR Mods Manager
 
 Lets several custom stage mods for Assetto Corsa Rally (0.7, UE 5.6) show up in the game at the same time.
