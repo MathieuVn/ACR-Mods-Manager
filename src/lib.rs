@@ -6,6 +6,7 @@ pub mod merge;
 pub mod scan;
 pub mod thumbs;
 pub mod ue;
+pub mod update;
 
 /// The app icon (assets/icon.svg rendered at 256 px).
 pub fn icon() -> eframe::egui::IconData {

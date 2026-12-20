@@ -14,11 +14,21 @@ pub struct Config {
     /// Fingerprint of the mods and choices the installed registry was built from.
     pub installed_fingerprint: Option<String>,
     pub dark_mode: bool,
+    pub check_updates: bool,
+    /// Release the user chose to ignore.
+    pub skipped_version: Option<String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { game_dir: None, disabled: BTreeSet::new(), installed_fingerprint: None, dark_mode: true }
+        Self {
+            game_dir: None,
+            disabled: BTreeSet::new(),
+            installed_fingerprint: None,
+            dark_mode: true,
+            check_updates: true,
+            skipped_version: None,
+        }
     }
 }
 

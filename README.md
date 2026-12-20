@@ -18,6 +18,9 @@ Download `ACR-Mods-Manager-<version>-setup.exe` (installer) or the portable zip 
 [Releases](../../releases) page. The exe is not code-signed, so Windows SmartScreen may ask for confirmation
 ("More info" → "Run anyway").
 
+The app checks GitHub for a newer release at startup (⚙ menu: turn it off, or check now). An installed copy can
+download and run the new installer in one click; the portable version links to the release page.
+
 ## Use
 
 - The game folder is found through Steam; use **Change…** otherwise.

@@ -15,6 +15,7 @@ use crate::merge::{self, InstallReport};
 use crate::scan::{self, DeletePlan, Scan};
 use crate::thumbs;
 use crate::ue::texture::Image;
+use crate::update::{self, Release};
 
 const THUMB_SIZE: egui::Vec2 = egui::vec2(96.0, 54.0);
 const THUMB_BG: Color32 = Color32::from_rgb(20, 32, 46);
@@ -22,6 +23,7 @@ const THUMB_BG: Color32 = Color32::from_rgb(20, 32, 46);
 enum Outcome {
     Scanned(anyhow::Result<Scan>),
     Imported(PathBuf, anyhow::Result<ImportReport>),
+    UpdateDownloaded(anyhow::Result<PathBuf>),
 }
 
 struct Job {
@@ -55,6 +57,10 @@ pub struct App {
     /// Stage pictures by texture package.
     thumbs: HashMap<String, egui::TextureHandle>,
     thumb_rx: Option<Receiver<(String, anyhow::Result<Image>)>>,
+    /// Background update check; `manual` says whether the user asked for it (report "up to date" then).
+    update_rx: Option<(Receiver<anyhow::Result<Release>>, bool)>,
+    /// A newer release to offer, until installed, skipped or dismissed.
+    update: Option<Release>,
 }
 
 fn human_size(bytes: u64) -> String {
@@ -87,9 +93,88 @@ impl App {
             logo,
             thumbs: HashMap::new(),
             thumb_rx: None,
+            update_rx: None,
+            update: None,
         };
         app.save_config();
+        if app.config.check_updates {
+            app.check_updates(ctx, false);
+        }
         app
+    }
+
+    fn check_updates(&mut self, ctx: &egui::Context, manual: bool) {
+        let (tx, rx) = channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(update::latest());
+            ctx.request_repaint();
+        });
+        self.update_rx = Some((rx, manual));
+    }
+
+    fn poll_update(&mut self) {
+        let Some((rx, manual)) = &self.update_rx else { return };
+        let manual = *manual;
+        let Ok(result) = rx.try_recv() else { return };
+        self.update_rx = None;
+        match result {
+            Ok(release) if update::is_newer(&release.version, update::CURRENT_VERSION) => {
+                if manual || self.config.skipped_version.as_deref() != Some(&release.version) {
+                    self.update = Some(release);
+                }
+            }
+            Ok(_) if manual => self.push(Level::Ok, format!("You have the latest version ({}).", update::CURRENT_VERSION)),
+            Ok(_) => {}
+            Err(e) => self.push(if manual { Level::Error } else { Level::Info }, format!("Update check failed: {e:#}")),
+        }
+    }
+
+    fn start_update_download(&mut self, ctx: &egui::Context, release: Release) {
+        let (tx, rx) = channel();
+        let progress: Arc<Mutex<Option<(u64, u64)>>> = Arc::default();
+        let p = progress.clone();
+        let ctx = ctx.clone();
+        let label = format!("Downloading version {}…", release.version);
+        std::thread::spawn(move || {
+            let c = ctx.clone();
+            let result = update::download_setup(&release, &|done, total| {
+                *p.lock().unwrap() = Some((done, total));
+                c.request_repaint();
+            });
+            let _ = tx.send(Outcome::UpdateDownloaded(result));
+            ctx.request_repaint();
+        });
+        self.job = Some(Job { label, progress, rx });
+    }
+
+    fn update_banner(&mut self, ui: &mut egui::Ui) {
+        let Some(release) = self.update.clone() else { return };
+        let busy = self.job.is_some();
+        egui::Frame::new().fill(Color32::from_rgb(245, 130, 31)).corner_radius(6.0).inner_margin(8.0).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let text = format!("Version {} is available (you have {}).", release.version, update::CURRENT_VERSION);
+                ui.label(RichText::new(text).color(Color32::from_rgb(15, 39, 71)).strong());
+                if update::is_installed()
+                    && release.setup_url.is_some()
+                    && ui.add_enabled(!busy, egui::Button::new("Install update")).clicked()
+                {
+                    self.update = None;
+                    self.start_update_download(ui.ctx(), release.clone());
+                }
+                if ui.button("Release page").clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(&release.page_url));
+                }
+                if ui.button("Skip this version").clicked() {
+                    self.config.skipped_version = Some(release.version.clone());
+                    self.update = None;
+                    self.save_config();
+                }
+                if ui.button("Later").clicked() {
+                    self.update = None;
+                }
+            });
+        });
     }
 
     fn save_config(&mut self) {
@@ -242,6 +327,12 @@ impl App {
                     self.start_scan(ctx);
                 }
             }
+            Outcome::UpdateDownloaded(Ok(setup)) => match std::process::Command::new(&setup).spawn() {
+                // The installer replaces this exe: close so it is not locked.
+                Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                Err(e) => self.push(Level::Error, format!("Could not start {}: {e}", setup.display())),
+            },
+            Outcome::UpdateDownloaded(Err(e)) => self.push(Level::Error, format!("Update download failed: {e:#}")),
         }
     }
 
@@ -336,6 +427,16 @@ impl App {
                     ui.ctx().set_theme(if self.config.dark_mode { egui::Theme::Dark } else { egui::Theme::Light });
                     self.save_config();
                 }
+                ui.menu_button("⚙", |ui| {
+                    ui.label(RichText::new(format!("ACR Mods Manager {}", update::CURRENT_VERSION)).weak());
+                    if ui.checkbox(&mut self.config.check_updates, "Check for updates at startup").changed() {
+                        self.save_config();
+                    }
+                    if ui.add_enabled(self.update_rx.is_none(), egui::Button::new("Check for updates now")).clicked() {
+                        self.check_updates(ui.ctx(), true);
+                        ui.close();
+                    }
+                });
             });
         });
     }
@@ -574,11 +675,16 @@ impl eframe::App for App {
         }
         self.handle_drops(&ctx);
         self.poll_job(&ctx);
+        self.poll_update();
         self.poll_thumbnails(&ctx);
 
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
             self.top_bar(ui);
+            if self.update.is_some() {
+                ui.add_space(4.0);
+                self.update_banner(ui);
+            }
             ui.add_space(4.0);
         });
         egui::Panel::bottom("bottom").show(ui, |ui| self.bottom_bar(ui));
