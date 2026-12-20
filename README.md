@@ -12,6 +12,12 @@ Every other mod's stages disappear from the menu.
 The app reads every mod's copy, keeps the rows each one adds, and writes one merged registry
 (`~mods/pakchunk99-zzzzAcrModsManager_<n>_P`) whose order is above all of them. Other mods' files are never modified.
 
+## Install
+
+Download `ACR-Mods-Manager-<version>-setup.exe` (installer) or the portable zip from the
+[Releases](../../releases) page. The exe is not code-signed, so Windows SmartScreen may ask for confirmation
+("More info" → "Run anyway").
+
 ## Use
 
 - The game folder is found through Steam; use **Change…** otherwise.
@@ -37,6 +43,14 @@ cargo test --release
 ```
 
 Tests in `tests/` read the local game install (when present) but only write to temporary folders.
+
+The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php):
+`ISCC.exe /DAppVersion=<version> installer\acr-mods-manager.iss` (output in `dist/`).
+
+## Release
+
+Bump `version` in `Cargo.toml`, commit, then push a matching tag (`git tag v1.2.3 && git push origin v1.2.3`).
+The `Release` workflow tests, builds, and publishes the installer and the portable zip as a GitHub release.
 
 ## Limits
 
