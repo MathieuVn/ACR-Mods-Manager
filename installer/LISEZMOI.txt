@@ -1,0 +1,75 @@
+﻿ACR Mods Manager
+================
+
+Permet d'afficher en même temps dans le jeu plusieurs mods de spéciales pour Assetto Corsa Rally.
+
+Sans lui, quand deux mods de spéciales sont installés, un seul apparaît dans le menu des spéciales : chaque mod
+fournit sa propre copie de la liste des spéciales du jeu, et le jeu n'en lit qu'une. ACR Mods Manager lit la liste
+de chaque mod et écrit une liste fusionnée prioritaire sur toutes les autres. Les fichiers des autres mods ne sont
+jamais modifiés.
+
+Code source, versions et signalement de problèmes : https://github.com/MathieuVn/ACR-Mods-Manager
+
+
+INSTALLATION
+------------
+
+Lancez ACR-Mods-Manager-<version>-setup.exe. Aucun droit administrateur n'est nécessaire (installation pour
+l'utilisateur courant par défaut).
+
+L'installeur n'est pas signé numériquement : Windows SmartScreen peut afficher « Windows a protégé votre
+ordinateur ». Cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
+
+Quelques antivirus basés sur des heuristiques d'apprentissage automatique peuvent signaler l'installeur, parce
+qu'il est récent, non signé, et que l'application peut télécharger ses propres mises à jour. Le code source
+complet est public sur GitHub et chaque version y est compilée à partir de ce code.
+
+
+UTILISATION
+-----------
+
+1. Fermez le jeu (ses fichiers sont verrouillés pendant qu'il tourne).
+2. Lancez ACR Mods Manager. Le dossier du jeu est trouvé via Steam ; sinon, cliquez sur « Change... ».
+3. Toutes les spéciales installées sont listées. Décochez une spéciale pour la masquer du menu du jeu (ses
+   fichiers restent sur le disque).
+4. Pour installer de nouveaux mods, déposez leurs fichiers .zip sur la fenêtre, ou cliquez sur
+   « Install from zip... ».
+5. Cliquez sur « Install / rebuild registry ».
+
+Cliquez à nouveau sur « Install / rebuild registry » après avoir ajouté ou supprimé des mods, après avoir
+changé des cases à cocher, et après chaque mise à jour du jeu.
+
+« Delete » supprime les fichiers d'une spéciale du disque (la fenêtre de confirmation liste tout ce qui part avec).
+
+
+MISES À JOUR
+------------
+
+L'application vérifie au démarrage si une nouvelle version existe sur GitHub. Cette vérification peut être
+désactivée dans le menu engrenage. Quand une mise à jour est disponible, la version installée peut télécharger
+et lancer le nouvel installeur en un clic.
+
+
+DÉSINSTALLATION
+---------------
+
+Paramètres Windows > Applications > ACR Mods Manager > Désinstaller.
+
+La liste fusionnée reste dans le dossier du jeu. Pour la supprimer aussi, effacez les fichiers dont le nom
+commence par « pakchunk99-zzzzAcrModsManager » dans le dossier Paks\~mods du jeu.
+
+
+LIMITES
+-------
+
+- Conçu pour Assetto Corsa Rally 0.7. Si une mise à jour du jeu change le format de la liste des spéciales,
+  l'application s'arrête avec une erreur « table layout changed » au lieu d'écrire un fichier cassé. Vérifiez
+  alors sur GitHub si une nouvelle version existe.
+- Les modifications qu'un mod apporte aux spéciales d'origine du jeu (par opposition aux spéciales qu'il
+  ajoute) ne sont pas reprises.
+
+
+LICENCE
+-------
+
+Licence MIT. Voir le fichier LICENSE dans le dossier d'installation.

@@ -55,7 +55,8 @@ The installer is built with [Inno Setup](https://jrsoftware.org/isinfo.php):
 ## Release
 
 Bump `version` in `Cargo.toml`, commit, then push a matching tag (`git tag v1.2.3 && git push origin v1.2.3`).
-The `Release` workflow tests, builds, and publishes the installer and the portable zip as a GitHub release.
+The `Release` workflow tests, builds, and publishes the installer (alone, and zipped with `installer/README.txt`
+and its French version `installer/LISEZMOI.txt`) and the portable zip as a GitHub release.
 
 ## Limits
 

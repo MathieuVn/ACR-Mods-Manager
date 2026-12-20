@@ -40,6 +40,12 @@ jobs:
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.version.outputs.version }}" installer\acr-mods-manager.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
 
+      - name: Installer zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist\ACR-Mods-Manager-${{ steps.version.outputs.version }}-setup.exe", installer\README.txt, installer\LISEZMOI.txt `
+            -DestinationPath "dist\ACR-Mods-Manager-${{ steps.version.outputs.version }}-setup.zip"
+
       - name: Portable zip
         shell: pwsh
         run: |

@@ -10,6 +10,16 @@ AppId={{6B1C2E8A-4F3D-4C9B-9A57-2D6E1F0C8B41}
 AppName=ACR Mods Manager
 AppVersion={#AppVersion}
 AppPublisher=ACR Mods Manager contributors
+AppPublisherURL=https://github.com/MathieuVn/ACR-Mods-Manager
+AppSupportURL=https://github.com/MathieuVn/ACR-Mods-Manager/issues
+AppUpdatesURL=https://github.com/MathieuVn/ACR-Mods-Manager/releases
+AppCopyright=Copyright (c) 2026 ACR Mods Manager contributors
+VersionInfoVersion={#AppVersion}
+VersionInfoCompany=ACR Mods Manager contributors
+VersionInfoDescription=ACR Mods Manager Setup
+VersionInfoProductName=ACR Mods Manager
+VersionInfoProductVersion={#AppVersion}
+VersionInfoCopyright=Copyright (c) 2026 ACR Mods Manager contributors
 DefaultDirName={autopf}\ACR Mods Manager
 DefaultGroupName=ACR Mods Manager
 DisableProgramGroupPage=yes
@@ -32,7 +42,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\target\release\acr-mods-manager.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "README.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "LISEZMOI.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

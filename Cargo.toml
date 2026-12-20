@@ -2,6 +2,11 @@
 name = "acr-mods-manager"
 version = "1.1.0"
 edition = "2024"
+description = "Merges the stage lists of Assetto Corsa Rally mods so they all show up in the game"
+authors = ["ACR Mods Manager contributors"]
+license = "MIT"
+repository = "https://github.com/MathieuVn/ACR-Mods-Manager"
+homepage = "https://github.com/MathieuVn/ACR-Mods-Manager"
 
 [dependencies]
 anyhow = "1.0.105"
