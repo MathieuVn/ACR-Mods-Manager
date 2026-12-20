@@ -1,0 +1,45 @@
+# ACR Mods Manager
+
+Lets several custom stage mods for Assetto Corsa Rally (0.7, UE 5.6) show up in the game at the same time.
+
+## Why
+
+The stage menu comes from a few game DataTables (`DT_Tracks`, `DT_TracksVariants`, `DT_TracksLocations`,
+`DT_Levels`, ...). A mod can only add its stages by shipping a full copy of those tables, and when several mods do,
+the game reads only the copy with the highest pak order (`_<n>_P` gives `(n + 1) * 100`, plain `_P` gives 200).
+Every other mod's stages disappear from the menu.
+
+The app reads every mod's copy, keeps the rows each one adds, and writes one merged registry
+(`~mods/pakchunk99-zzzzAcrModsManager_<n>_P`) whose order is above all of them. Other mods' files are never modified.
+
+## Use
+
+- The game folder is found through Steam; use **Change…** otherwise.
+- Every stage found in `Paks` and `Paks/~mods` (including subfolders) is listed with its picture, rally, variants,
+  length and country. The picture is the mod's own backdrop, or its track map when it borrows a stock backdrop;
+  hover it to see it larger.
+- Uncheck a stage to leave it out of the menu. Its files stay on disk.
+- **Delete** removes a stage's files. Stages packed in the same container go with it (the dialog lists them), as does
+  another tool's registry once none of its stages is left.
+- Drop `.zip` files on the window (or **Install from zip…**) to install the mods they contain, at any depth. A
+  mod already installed is replaced where it is.
+- **Install / rebuild registry** writes the merged registry. Run it again after adding or removing mods, after
+  changing checkboxes, and after a game update.
+- The sun / moon button switches between dark and light mode.
+
+Close the game first: its pak files are locked while it runs.
+
+## Build
+
+```
+cargo build --release
+cargo test --release
+```
+
+Tests in `tests/` read the local game install (when present) but only write to temporary folders.
+
+## Limits
+
+- The row layouts are those of ACR 0.7. If a game update changes them, the app stops with a "table layout changed"
+  error instead of writing a broken registry.
+- Rows a mod changes in the stock tables (as opposed to rows it adds) are not carried over.
