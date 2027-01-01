@@ -27,14 +27,10 @@ pub fn merge_tables(scan: &Scan, enabled: &dyn Fn(&str) -> bool) -> Result<Vec<M
     let added = |k: TableKind| -> &[AddedRow] { scan.added.get(&k).map_or(&[], Vec::as_slice) };
     let stock_rows = |k: TableKind| scan.stock[&k].table.rows.clone();
 
-    let kept_tracks: Vec<Name> = scan
-        .stages
-        .iter()
-        .filter(|s| s.files_present() && enabled(&s.key()))
-        .map(|s| s.id.clone())
-        .collect();
+    let kept_tracks: Vec<Name> = scan.stages.iter().filter(|s| enabled(&s.key())).map(|s| s.id.clone()).collect();
+    // Added tracks that are unchecked, or whose level is not installed (they have no stage).
     let dropped_tracks: Vec<Name> =
-        scan.stages.iter().map(|s| s.id.clone()).filter(|id| !contains(&kept_tracks, id)).collect();
+        added(TableKind::Tracks).iter().map(|(n, _, _)| n.clone()).filter(|id| !contains(&kept_tracks, id)).collect();
 
     let mut tracks = stock_rows(TableKind::Tracks);
     tracks.extend(added(TableKind::Tracks).iter().filter(|(n, _, _)| contains(&kept_tracks, n)).map(|(n, r, _)| (n.clone(), r.clone())));
@@ -63,6 +59,10 @@ pub fn merge_tables(scan: &Scan, enabled: &dyn Fn(&str) -> bool) -> Result<Vec<M
 
     let locations = merge_locations(scan, &tracks, &variants);
 
+    // A weekend's days point at variants (`Track` is a DT_TracksVariants row): keep it while its rally and
+    // every variant it drives are listed.
+    let variant_names: Vec<Name> = variants.iter().map(|(n, _)| n.clone()).collect();
+    let location_names: Vec<Name> = locations.iter().map(|(n, _)| n.clone()).collect();
     let mut calendars = stock_rows(TableKind::RallyWeekendCalendarPreset);
     calendars.extend(
         added(TableKind::RallyWeekendCalendarPreset)
@@ -70,7 +70,8 @@ pub fn merge_tables(scan: &Scan, enabled: &dyn Fn(&str) -> bool) -> Result<Vec<M
             .filter(|(_, r, _)| {
                 let mut refs = Vec::new();
                 collect_refs(&Value::Struct(r.clone()), "Track", &mut refs);
-                refs.iter().all(|t| contains(&all_tracks, t))
+                r.db_ref("Location").is_none_or(|l| contains(&location_names, l))
+                    && refs.iter().all(|v| contains(&variant_names, v))
             })
             .map(|(n, r, _)| (n.clone(), r.clone())),
     );

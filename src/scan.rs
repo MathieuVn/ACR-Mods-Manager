@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 
@@ -30,6 +31,8 @@ pub struct ModContainer {
     pub order: u32,
     pub files: Vec<PathBuf>,
     pub size: u64,
+    /// Latest modification time of its files: when it was installed or last updated.
+    pub modified: SystemTime,
     /// Lowercased package names (`/game/...`).
     pub packages: HashSet<String>,
     pub tables: Vec<TableKind>,
@@ -55,7 +58,7 @@ pub struct Stage {
     pub country: String,
     pub variants: Vec<Variant>,
     pub level_package: Option<String>,
-    /// Indices into [`Scan::mods`] of the containers holding the stage's level.
+    /// Indices into [`Scan::mods`] of the containers holding the stage's level (never empty).
     pub containers: Vec<usize>,
     /// Index into [`Scan::mods`] of the container whose tables define the stage.
     pub source: usize,
@@ -67,10 +70,6 @@ pub struct Stage {
 impl Stage {
     pub fn key(&self) -> String {
         self.id.display()
-    }
-
-    pub fn files_present(&self) -> bool {
-        !self.containers.is_empty()
     }
 
     pub fn length_range(&self) -> Option<(f32, f32)> {
@@ -92,6 +91,7 @@ pub struct Scan {
     /// Files of the registry previously written by this app.
     pub registry_files: Vec<PathBuf>,
     pub added: BTreeMap<TableKind, Vec<AddedRow>>,
+    /// Added tracks whose level is installed, grouped by rally (see [`Scan::rallies`]).
     pub stages: Vec<Stage>,
     pub warnings: Vec<String>,
 }
@@ -173,7 +173,9 @@ pub fn scan(game_dir: &Path) -> Result<Scan> {
     let mut handles = Vec::new();
     for (stem, utoc, c) in opened {
         let files = container_files(&utoc);
-        let size = files.iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum();
+        let meta: Vec<std::fs::Metadata> = files.iter().filter_map(|f| f.metadata().ok()).collect();
+        let size = meta.iter().map(|m| m.len()).sum();
+        let modified = meta.iter().filter_map(|m| m.modified().ok()).max().unwrap_or(SystemTime::UNIX_EPOCH);
         let packages = c.files.iter().filter_map(|(p, _)| package_name_from_path(p)).map(|p| p.to_lowercase()).collect();
         let tables = c.files.iter().filter_map(|(p, _)| TableKind::from_rel_path(p)).collect();
         mods.push(ModContainer {
@@ -182,6 +184,7 @@ pub fn scan(game_dir: &Path) -> Result<Scan> {
             dir: utoc.parent().unwrap().to_path_buf(),
             files,
             size,
+            modified,
             packages,
             tables,
             provided_tracks: Vec::new(),
@@ -308,6 +311,10 @@ fn build_stages(
             }
             None => Vec::new(),
         };
+        // Listed by some menu table but its level is not installed (deleted, or never shipped): not a stage.
+        if containers.is_empty() {
+            continue;
+        }
         for &i in &containers {
             mods[i].hosts_levels = true;
         }
@@ -341,8 +348,51 @@ fn build_stages(
             image,
         });
     }
-    stages.sort_by(|a, b| a.rally.to_lowercase().cmp(&b.rally.to_lowercase()).then(a.name.cmp(&b.name)));
+    stages.sort_by(|a, b| {
+        a.rally
+            .to_lowercase()
+            .cmp(&b.rally.to_lowercase())
+            .then_with(|| a.location.text.to_lowercase().cmp(&b.location.text.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
     stages
+}
+
+impl Scan {
+    /// Stages grouped by rally (location row), as ranges into [`Scan::stages`], in display order.
+    pub fn rallies(&self) -> Vec<std::ops::Range<usize>> {
+        let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+        for (i, s) in self.stages.iter().enumerate() {
+            match out.last_mut() {
+                Some(r) if self.stages[r.start].location.matches(&s.location) => r.end = i + 1,
+                _ => out.push(i..i + 1),
+            }
+        }
+        out
+    }
+
+    /// When the files of a stage were last written.
+    pub fn stage_modified(&self, stage: &Stage) -> SystemTime {
+        stage.containers.iter().map(|&i| self.mods[i].modified).max().unwrap_or(SystemTime::UNIX_EPOCH)
+    }
+
+    /// Stages installed more than once under the same rally and stage name (indices into [`Scan::stages`]),
+    /// most recently installed first.
+    pub fn duplicates(&self) -> Vec<Vec<usize>> {
+        let key = |s: &Stage| (s.rally.trim().to_lowercase(), s.name.trim().to_lowercase());
+        let mut groups: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
+        for (i, s) in self.stages.iter().enumerate() {
+            groups.entry(key(s)).or_default().push(i);
+        }
+        groups
+            .into_values()
+            .filter(|g| g.len() > 1)
+            .map(|mut g| {
+                g.sort_by_key(|&i| std::cmp::Reverse(self.stage_modified(&self.stages[i])));
+                g
+            })
+            .collect()
+    }
 }
 
 /// Every `{Table, Row}` reference named `field` inside `value`, at any depth.
@@ -383,9 +433,7 @@ pub fn plan_delete(scan: &Scan, stage_keys: &[String]) -> DeletePlan {
         .filter(|s| stage_keys.contains(&s.key()))
         .flat_map(|s| s.containers.iter().copied())
         .collect();
-    let gone = |s: &Stage| {
-        stage_keys.contains(&s.key()) || (!s.containers.is_empty() && s.containers.iter().all(|c| level_containers.contains(c)))
-    };
+    let gone = |s: &Stage| stage_keys.contains(&s.key()) || s.containers.iter().all(|c| level_containers.contains(c));
     let removed: Vec<&Stage> = scan.stages.iter().filter(|s| gone(s)).collect();
     let mut doomed = level_containers.clone();
     // Table-only containers (registries of other tools) whose stages are all gone are removed with them.
@@ -397,7 +445,7 @@ pub fn plan_delete(scan: &Scan, stage_keys: &[String]) -> DeletePlan {
             .stages
             .iter()
             .filter(|s| m.provided_tracks.iter().any(|t| t.matches(&s.id)))
-            .any(|s| !gone(s) && s.files_present());
+            .any(|s| !gone(s));
         if !still_used {
             doomed.insert(i);
         }

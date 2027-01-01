@@ -30,8 +30,9 @@ UTILISATION
 
 1. Fermez le jeu (ses fichiers sont verrouillés pendant qu'il tourne).
 2. Lancez ACR Mods Manager. Le dossier du jeu est trouvé via Steam ; sinon, cliquez sur « Change... ».
-3. Toutes les spéciales installées sont listées. Décochez une spéciale pour la masquer du menu du jeu (ses
-   fichiers restent sur le disque).
+3. Toutes les spéciales installées sont listées sous leur rallye : cliquez sur un rallye pour afficher ses
+   spéciales. Décochez une spéciale (ou un rallye) pour la masquer du menu du jeu (ses fichiers restent sur le
+   disque).
 4. Pour installer de nouveaux mods, déposez leurs fichiers .zip sur la fenêtre, ou cliquez sur
    « Install from zip... ».
 5. Cliquez sur « Install / rebuild registry ».
@@ -40,6 +41,9 @@ Cliquez à nouveau sur « Install / rebuild registry » après avoir ajouté ou 
 changé des cases à cocher, et après chaque mise à jour du jeu.
 
 « Delete » supprime les fichiers d'une spéciale du disque (la fenêtre de confirmation liste tout ce qui part avec).
+
+Quand une spéciale est installée à nouveau sous le même nom de rallye et de spéciale, l'application demande si
+la nouvelle copie remplace l'ancienne (« Replace » supprime les anciens fichiers) ou si les deux sont gardées.
 
 
 MISES À JOUR

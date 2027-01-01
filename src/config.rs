@@ -11,6 +11,8 @@ pub struct Config {
     pub game_dir: Option<PathBuf>,
     /// Stages (DT_Tracks row names) the user unchecked. New stages are enabled by default.
     pub disabled: BTreeSet<String>,
+    /// Stages with the same rally and name the user chose to keep side by side (their keys joined by `|`).
+    pub kept_duplicates: BTreeSet<String>,
     /// Fingerprint of the mods and choices the installed registry was built from.
     pub installed_fingerprint: Option<String>,
     pub dark_mode: bool,
@@ -24,6 +26,7 @@ impl Default for Config {
         Self {
             game_dir: None,
             disabled: BTreeSet::new(),
+            kept_duplicates: BTreeSet::new(),
             installed_fingerprint: None,
             dark_mode: true,
             check_updates: true,

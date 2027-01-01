@@ -26,10 +26,14 @@ download and run the new installer in one click; the portable version links to t
 ## Use
 
 - The game folder is found through Steam; use **Change…** otherwise.
-- Every stage found in `Paks` and `Paks/~mods` (including subfolders) is listed with its picture, rally, variants,
-  length and country. The picture is the rally plate, or the stage's own backdrop or map when the mod ships no plate;
-  hover it to see it larger.
-- Uncheck a stage to leave it out of the menu. Its files stay on disk.
+- Every stage found in `Paks` and `Paks/~mods` (including subfolders) is listed under its rally, with its picture,
+  variants, length and country. Click a rally to show or hide its stages. The picture is the rally plate, or the
+  stage's own backdrop or map when the mod ships no plate; hover it to see it larger. A stage whose level files are
+  not installed (deleted, or never shipped) is not listed and is left out of the menu.
+- Uncheck a stage to leave it out of the menu, or a rally's box for all its stages. Its files stay on disk.
+- A stage installed twice under the same rally and stage name is reported: **Replace** deletes the older copy,
+  **Keep both** keeps them side by side and is not asked again.
+- Rally weekend calendars a mod adds stay in the menu as long as every stage they drive is installed and checked.
 - **Delete** removes a stage's files. Stages packed in the same container go with it (the dialog lists them), as does
   another tool's registry once none of its stages is left.
 - Drop `.zip` files on the window (or **Install from zip…**) to install the mods they contain, at any depth. A

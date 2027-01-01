@@ -29,7 +29,8 @@ USE
 
 1. Close the game (its files are locked while it runs).
 2. Start ACR Mods Manager. The game folder is found through Steam; click "Change..." if it is not.
-3. Every installed stage is listed. Uncheck a stage to hide it from the game menu (its files stay on disk).
+3. Every installed stage is listed under its rally: click a rally to show its stages. Uncheck a stage (or a
+   rally) to hide it from the game menu (its files stay on disk).
 4. To install new mods, drop their .zip files on the window, or click "Install from zip...".
 5. Click "Install / rebuild registry".
 
@@ -37,6 +38,9 @@ Click "Install / rebuild registry" again after adding or removing mods, after ch
 every game update.
 
 "Delete" removes a stage's files from disk (the dialog lists everything that goes with it).
+
+When a stage is installed again under the same rally and stage name, the app asks whether the new copy replaces
+the old one ("Replace" deletes the old files) or both are kept.
 
 
 UPDATES

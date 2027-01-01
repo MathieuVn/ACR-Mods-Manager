@@ -46,7 +46,7 @@ fn merged_registry_lists_every_installed_stage() {
     let all = |_: &str| true;
     let tracks = merged_rows(&scan, &all, TableKind::Tracks);
     let stock = scan.stock[&TableKind::Tracks].table.rows.len();
-    assert_eq!(tracks.len(), stock + scan.stages.iter().filter(|s| s.files_present()).count());
+    assert_eq!(tracks.len(), stock + scan.stages.len());
     let locations = merged_rows(&scan, &all, TableKind::TracksLocations);
     for loc in ["CoeurDeFrance", "WrcgCostaBravaRally"] {
         assert!(locations.iter().any(|n| n.text == loc), "{loc} missing");
@@ -71,6 +71,65 @@ fn unchecked_stage_and_its_empty_rally_are_left_out() {
     assert!(locations.iter().any(|n| n.text == "CoeurDeFrance"));
     let levels = merged_rows(&scan, &no_tossa, TableKind::Levels);
     assert!(!levels.iter().any(|n| n.text == "WrcgTossa"));
+    let calendars = merged_rows(&scan, &no_tossa, TableKind::RallyWeekendCalendarPreset);
+    assert!(!calendars.iter().any(|n| n.text.starts_with("CostaBrava")));
+    assert!(calendars.iter().any(|n| n.text == "SemetinWeekendShort"));
+}
+
+#[test]
+fn weekend_calendars_of_installed_stages_are_kept() {
+    let Some(game) = game() else { return };
+    let scan = scan(&game).unwrap();
+    let calendars = merged_rows(&scan, &|_| true, TableKind::RallyWeekendCalendarPreset);
+    for expected in ["CostaBravaWeekendShort", "CostaBravaWeekendWinter", "CostaBravaWeekendMedium", "CostaBravaWeekendLong", "SemetinWeekendShort", "AlsaceWeekendShort"] {
+        assert!(calendars.iter().any(|n| n.text == expected), "{expected} missing");
+    }
+    // Biskupice is listed by tramosmenu but its level is not installed.
+    assert!(!calendars.iter().any(|n| n.text == "BiskupiceWeekendShort"));
+}
+
+#[test]
+fn stages_without_level_files_are_not_listed() {
+    let Some(game) = game() else { return };
+    let scan = scan(&game).unwrap();
+    assert!(!scan.stages.iter().any(|s| s.key() == "Biskupice"));
+    assert!(scan.stages.iter().all(|s| !s.containers.is_empty()));
+    let tracks = merged_rows(&scan, &|_| true, TableKind::Tracks);
+    assert!(!tracks.iter().any(|n| n.text == "Biskupice"));
+}
+
+#[test]
+fn stages_sharing_rally_and_name_are_reported_newest_first() {
+    let Some(game) = game() else { return };
+    let scan = scan(&game).unwrap();
+    let key = |i: usize| (scan.stages[i].rally.trim().to_lowercase(), scan.stages[i].name.trim().to_lowercase());
+    let dupes = scan.duplicates();
+    for group in &dupes {
+        assert!(group.len() > 1);
+        assert!(group.iter().all(|&i| key(i) == key(group[0])));
+        let times: Vec<_> = group.iter().map(|&i| scan.stage_modified(&scan.stages[i])).collect();
+        assert!(times.windows(2).all(|w| w[0] >= w[1]), "not newest first");
+    }
+    for a in 0..scan.stages.len() {
+        for b in a + 1..scan.stages.len() {
+            if key(a) == key(b) {
+                assert!(dupes.iter().any(|g| g.contains(&a) && g.contains(&b)), "{a} and {b} not grouped");
+            }
+        }
+    }
+}
+
+#[test]
+fn each_rally_is_one_group() {
+    let Some(game) = game() else { return };
+    let scan = scan(&game).unwrap();
+    let firsts: Vec<String> = scan.rallies().iter().map(|r| scan.stages[r.start].location.display()).collect();
+    let mut unique = firsts.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(firsts.len(), unique.len(), "a rally is split: {firsts:?}");
+    let coeur = scan.rallies().into_iter().find(|r| scan.stages[r.start].location.text == "CoeurDeFrance").unwrap();
+    assert_eq!(coeur.len(), 5);
 }
 
 #[test]

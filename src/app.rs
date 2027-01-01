@@ -1,6 +1,6 @@
 //! The desktop window.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::game;
 use crate::import::{ImportReport, import_zip};
 use crate::merge::{self, InstallReport};
-use crate::scan::{self, DeletePlan, Scan};
+use crate::scan::{self, DeletePlan, Scan, Stage};
 use crate::thumbs;
 use crate::ue::texture::Image;
 use crate::update::{self, Release};
@@ -43,6 +43,21 @@ struct PendingDelete {
     plan: DeletePlan,
 }
 
+/// A stage installed again under the same rally and stage name: the newest copy may replace the older ones.
+struct PendingOverride {
+    /// Keys of the group, sorted and joined by `|` (remembered when the user keeps both).
+    id: String,
+    rally: String,
+    name: String,
+    /// Description of the newest copy, then of each older one.
+    newest: String,
+    older: Vec<String>,
+    /// Deleting the older copies (their files, and registries left unused).
+    plan: DeletePlan,
+    /// The older copies share files with the newest one: deleting them would delete it too.
+    shares_files: bool,
+}
+
 pub struct App {
     config: Config,
     scan: Option<Scan>,
@@ -51,6 +66,9 @@ pub struct App {
     zip_queue: VecDeque<PathBuf>,
     log: Vec<(Level, String)>,
     pending_delete: Option<PendingDelete>,
+    pending_override: Option<PendingOverride>,
+    /// Rallies (location row names) whose stages are shown.
+    expanded: HashSet<String>,
     /// Rebuild the registry as soon as the next scan finishes (after a deletion).
     install_after_scan: bool,
     logo: egui::TextureHandle,
@@ -66,6 +84,30 @@ pub struct App {
 fn human_size(bytes: u64) -> String {
     let gb = bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     if gb >= 1.0 { format!("{gb:.1} GB") } else { format!("{:.0} MB", bytes as f64 / (1024.0 * 1024.0)) }
+}
+
+/// The containers holding a stage's level, with their total size.
+fn stage_files(scan: &Scan, stage: &Stage) -> String {
+    let files: Vec<&str> = stage.containers.iter().map(|&i| scan.mods[i].stem.as_str()).collect();
+    let size: u64 = stage.containers.iter().map(|&i| scan.mods[i].size).sum();
+    format!("{} ({})", files.join(", "), human_size(size))
+}
+
+/// A picture cell; hovering shows it at full size.
+fn thumbnail(ui: &mut egui::Ui, texture: Option<&egui::TextureHandle>) {
+    let (rect, resp) = ui.allocate_exact_size(THUMB_SIZE, egui::Sense::hover());
+    ui.painter().rect_filled(rect, 4.0, THUMB_BG);
+    let Some(texture) = texture else { return };
+    let size = texture.resolution_vec2();
+    let scale = (THUMB_SIZE.x / size.x).min(THUMB_SIZE.y / size.y);
+    let fitted = egui::Rect::from_center_size(rect.center(), size * scale);
+    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    ui.painter().image(texture.id(), fitted, uv, Color32::WHITE);
+    resp.on_hover_ui(|ui| {
+        egui::Frame::new().fill(THUMB_BG).corner_radius(6.0).inner_margin(6.0).show(ui, |ui| {
+            ui.add(egui::Image::new(texture).fit_to_exact_size(size));
+        });
+    });
 }
 
 impl App {
@@ -89,6 +131,8 @@ impl App {
             zip_queue: VecDeque::new(),
             log: Vec::new(),
             pending_delete: None,
+            pending_override: None,
+            expanded: HashSet::new(),
             install_after_scan: false,
             logo,
             thumbs: HashMap::new(),
@@ -196,8 +240,7 @@ impl App {
         let mut h = blake3::Hasher::new();
         let mut mods: Vec<String> = scan.mods.iter().map(|m| format!("{}:{}", m.stem, m.size)).collect();
         mods.sort();
-        let mut kept: Vec<String> =
-            scan.stages.iter().filter(|s| s.files_present() && self.enabled(&s.key())).map(|s| s.key()).collect();
+        let mut kept: Vec<String> = scan.stages.iter().filter(|s| self.enabled(&s.key())).map(|s| s.key()).collect();
         kept.sort();
         h.update(mods.join(";").as_bytes());
         h.update(b"|");
@@ -306,6 +349,10 @@ impl App {
                 if std::mem::take(&mut self.install_after_scan) {
                     self.install(ctx);
                 }
+                // Ask once the files are settled (no rebuild or install still running).
+                if self.job.is_none() && self.zip_queue.is_empty() {
+                    self.find_duplicate();
+                }
             }
             Outcome::Scanned(Err(e)) => {
                 self.scan = None;
@@ -373,6 +420,87 @@ impl App {
         // The installed registry still lists the deleted stages: rebuild it.
         self.install_after_scan = self.scan.as_ref().is_some_and(|s| !s.registry_files.is_empty());
         self.start_scan(ctx);
+    }
+
+    /// Offers to replace the older copies of the first stage installed twice that the user has not kept.
+    fn find_duplicate(&mut self) {
+        let Some(scan) = &self.scan else { return };
+        self.pending_override = scan.duplicates().into_iter().find_map(|group| {
+            let mut keys: Vec<String> = group.iter().map(|&i| scan.stages[i].key()).collect();
+            let older = keys.split_off(1);
+            let mut sorted: Vec<&String> = keys.iter().chain(&older).collect();
+            sorted.sort();
+            let id = sorted.iter().map(|k| k.as_str()).collect::<Vec<_>>().join("|");
+            if self.config.kept_duplicates.contains(&id) {
+                return None;
+            }
+            let describe = |i: usize| {
+                let s = &scan.stages[i];
+                format!("{} — {}", s.key(), stage_files(scan, s))
+            };
+            let newest = &scan.stages[group[0]];
+            let plan = scan::plan_delete(scan, &older);
+            let shares_files =
+                newest.containers.iter().flat_map(|&c| &scan.mods[c].files).any(|f| plan.files.contains(f));
+            Some(PendingOverride {
+                id,
+                rally: newest.rally.clone(),
+                name: newest.name.clone(),
+                newest: describe(group[0]),
+                older: group[1..].iter().map(|&i| describe(i)).collect(),
+                plan,
+                shares_files,
+            })
+        });
+    }
+
+    fn override_dialog(&mut self, ctx: &egui::Context) {
+        let Some(pending) = &self.pending_override else { return };
+        let busy = self.job.is_some();
+        let mut replace = false;
+        let mut keep = false;
+        let resp = egui::Modal::new(egui::Id::unique("override")).show(ctx, |ui| {
+            ui.set_max_width(620.0);
+            ui.heading("Stage already installed");
+            ui.add_space(6.0);
+            ui.label(format!("“{}” ({}) is installed more than once.", pending.name, pending.rally));
+            ui.add_space(6.0);
+            ui.label(RichText::new("Newest:").strong());
+            ui.label(format!("  {}", pending.newest));
+            ui.label(RichText::new("Installed before:").strong());
+            for o in &pending.older {
+                ui.label(format!("  {o}"));
+            }
+            ui.add_space(6.0);
+            if pending.shares_files {
+                ui.colored_label(
+                    Color32::from_rgb(230, 170, 40),
+                    "These copies share files, so the older one cannot be removed alone. Use Delete on the stage to keep instead.",
+                );
+            } else {
+                ui.label("Replace the older copy with the newest one? These files will be deleted:");
+                for f in &pending.plan.files {
+                    ui.label(RichText::new(format!("  {}", f.display())).weak().small());
+                }
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let button = egui::Button::new(RichText::new("Replace").color(Color32::from_rgb(230, 80, 80)));
+                replace = ui.add_enabled(!busy && !pending.shares_files, button).clicked();
+                keep = ui.button("Keep both").clicked();
+            });
+        });
+        if replace {
+            let plan = self.pending_override.take().unwrap().plan;
+            self.delete(ctx, plan);
+        } else if keep {
+            let id = self.pending_override.take().unwrap().id;
+            self.config.kept_duplicates.insert(id);
+            self.save_config();
+            self.find_duplicate();
+        } else if resp.should_close() {
+            self.pending_override = None;
+        }
     }
 
     fn status(&self) -> (Color32, String) {
@@ -496,9 +624,11 @@ impl App {
             ui.label("No stage mod found in the Paks folders. Drop a .zip here to install one.");
             return;
         }
-        let mut toggles = Vec::new();
+        let mut toggles: Vec<(String, bool)> = Vec::new();
         let mut delete = None;
+        let mut flip_rally = None;
         let busy = self.job.is_some();
+        let rallies = scan.rallies();
         TableBuilder::new(ui)
             .striped(true)
             .resizable(true)
@@ -520,82 +650,108 @@ impl App {
                 }
             })
             .body(|mut body| {
-                for stage in &scan.stages {
-                    let key = stage.key();
-                    let present = stage.files_present();
+                let thumb = |s: &Stage| s.image.as_ref().and_then(|(_, p)| self.thumbs.get(p));
+                for range in rallies {
+                    let stages = &scan.stages[range];
+                    let first = &stages[0];
+                    let location = first.location.display();
+                    let open = self.expanded.contains(&location);
                     body.row(THUMB_SIZE.y + 8.0, |mut row| {
                         row.col(|ui| {
-                            let mut on = present && !self.config.disabled.contains(&key);
-                            let resp = ui.add_enabled(present && !busy, egui::Checkbox::without_text(&mut on));
-                            if resp.changed() {
-                                toggles.push((key.clone(), on));
+                            let on_count = stages.iter().filter(|s| self.enabled(&s.key())).count();
+                            let mut on = on_count == stages.len();
+                            let mixed = on_count > 0 && !on;
+                            let checkbox = egui::Checkbox::without_text(&mut on).indeterminate(mixed);
+                            if ui.add_enabled(!busy, checkbox).on_hover_text("Every stage of this rally").changed() {
+                                toggles.extend(stages.iter().map(|s| (s.key(), on)));
+                            }
+                        });
+                        row.col(|ui| thumbnail(ui, stages.iter().find_map(thumb)));
+                        row.col(|ui| {
+                            let tip = if open { "Hide its stages" } else { "Show its stages" };
+                            let (_, icon) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
+                            egui::collapsing_header::paint_default_icon(ui, if open { 1.0 } else { 0.0 }, &icon);
+                            let label = egui::Button::new(RichText::new(&first.rally).strong()).frame(false);
+                            if (icon | ui.add(label)).on_hover_text(tip).clicked() {
+                                flip_rally = Some(location.clone());
                             }
                         });
                         row.col(|ui| {
-                            let texture = stage.image.as_ref().and_then(|(_, p)| self.thumbs.get(p));
-                            let (rect, resp) = ui.allocate_exact_size(THUMB_SIZE, egui::Sense::hover());
-                            ui.painter().rect_filled(rect, 4.0, THUMB_BG);
-                            if let Some(texture) = texture {
-                                let size = texture.resolution_vec2();
-                                let scale = (THUMB_SIZE.x / size.x).min(THUMB_SIZE.y / size.y);
-                                let fitted = egui::Rect::from_center_size(rect.center(), size * scale);
-                                let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                                ui.painter().image(texture.id(), fitted, uv, Color32::WHITE);
-                                resp.on_hover_ui(|ui| {
-                                    egui::Frame::new().fill(THUMB_BG).corner_radius(6.0).inner_margin(6.0).show(ui, |ui| {
-                                        ui.add(egui::Image::new(texture).fit_to_exact_size(size));
-                                    });
+                            let n = stages.len();
+                            ui.label(RichText::new(format!("{n} stage{}", if n == 1 { "" } else { "s" })).weak());
+                        });
+                        row.col(|ui| {
+                            ui.label(stages.iter().map(|s| s.variants.len()).sum::<usize>().to_string());
+                        });
+                        row.col(|_| {});
+                        row.col(|ui| {
+                            ui.label(&first.country);
+                        });
+                        row.col(|ui| {
+                            let mut containers: Vec<usize> = stages.iter().flat_map(|s| s.containers.iter().copied()).collect();
+                            containers.sort_unstable();
+                            containers.dedup();
+                            let size: u64 = containers.iter().map(|&i| scan.mods[i].size).sum();
+                            ui.label(RichText::new(human_size(size)).weak());
+                        });
+                        row.col(|_| {});
+                    });
+                    if !open {
+                        continue;
+                    }
+                    for stage in stages {
+                        let key = stage.key();
+                        body.row(THUMB_SIZE.y + 8.0, |mut row| {
+                            row.col(|ui| {
+                                let mut on = self.enabled(&key);
+                                if ui.add_enabled(!busy, egui::Checkbox::without_text(&mut on)).changed() {
+                                    toggles.push((key.clone(), on));
+                                }
+                            });
+                            row.col(|ui| thumbnail(ui, thumb(stage)));
+                            row.col(|_| {});
+                            row.col(|ui| {
+                                ui.label(RichText::new(&stage.name).strong()).on_hover_text(format!("Row: {key}"));
+                            });
+                            row.col(|ui| {
+                                let tip: Vec<String> = stage.variants.iter().map(|v| format!("{}  —  {:.2} km", v.name, v.length_km)).collect();
+                                ui.label(stage.variants.len().to_string()).on_hover_text(tip.join("\n"));
+                            });
+                            row.col(|ui| {
+                                ui.label(match stage.length_range() {
+                                    Some((a, b)) if (b - a).abs() < 0.05 => format!("{a:.2} km"),
+                                    Some((a, b)) => format!("{a:.1} – {b:.1} km"),
+                                    None => "–".into(),
                                 });
-                            }
-                        });
-                        row.col(|ui| {
-                            ui.label(&stage.rally);
-                        });
-                        row.col(|ui| {
-                            ui.label(RichText::new(&stage.name).strong()).on_hover_text(format!("Row: {key}"));
-                        });
-                        row.col(|ui| {
-                            let tip: Vec<String> = stage.variants.iter().map(|v| format!("{}  —  {:.2} km", v.name, v.length_km)).collect();
-                            ui.label(stage.variants.len().to_string()).on_hover_text(tip.join("\n"));
-                        });
-                        row.col(|ui| {
-                            ui.label(match stage.length_range() {
-                                Some((a, b)) if (b - a).abs() < 0.05 => format!("{a:.2} km"),
-                                Some((a, b)) => format!("{a:.1} – {b:.1} km"),
-                                None => "–".into(),
+                            });
+                            row.col(|ui| {
+                                ui.label(&stage.country);
+                            });
+                            row.col(|ui| {
+                                ui.label(RichText::new(stage_files(scan, stage)).weak())
+                                    .on_hover_text(format!("Menu data from {}", scan.mods[stage.source].stem));
+                            });
+                            row.col(|ui| {
+                                if ui.add_enabled(!busy, egui::Button::new("Delete")).clicked() {
+                                    delete = Some(key.clone());
+                                }
                             });
                         });
-                        row.col(|ui| {
-                            ui.label(&stage.country);
-                        });
-                        row.col(|ui| {
-                            if present {
-                                let files: Vec<&str> = stage.containers.iter().map(|&i| scan.mods[i].stem.as_str()).collect();
-                                let size: u64 = stage.containers.iter().map(|&i| scan.mods[i].size).sum();
-                                ui.label(RichText::new(format!("{} ({})", files.join(", "), human_size(size))).weak())
-                                    .on_hover_text(format!("Menu data from {}", scan.mods[stage.source].stem));
-                            } else {
-                                ui.colored_label(Color32::from_rgb(230, 80, 80), "Files missing")
-                                    .on_hover_text(format!(
-                                        "Listed by {} but its level {} is not installed",
-                                        scan.mods[stage.source].stem,
-                                        stage.level_package.as_deref().unwrap_or("?")
-                                    ));
-                            }
-                        });
-                        row.col(|ui| {
-                            if ui.add_enabled(present && !busy, egui::Button::new("Delete")).clicked() {
-                                delete = Some(key.clone());
-                            }
-                        });
-                    });
+                    }
                 }
             });
-        for (key, on) in toggles {
-            if on {
-                self.config.disabled.remove(&key);
-            } else {
-                self.config.disabled.insert(key);
+        if let Some(location) = flip_rally {
+            if !self.expanded.remove(&location) {
+                self.expanded.insert(location);
+            }
+        }
+        if !toggles.is_empty() {
+            for (key, on) in toggles {
+                if on {
+                    self.config.disabled.remove(&key);
+                } else {
+                    self.config.disabled.insert(key);
+                }
             }
             self.save_config();
         }
@@ -690,6 +846,7 @@ impl eframe::App for App {
         egui::Panel::bottom("bottom").show(ui, |ui| self.bottom_bar(ui));
         egui::CentralPanel::default().show(ui, |ui| self.stage_table(ui));
         self.delete_dialog(&ctx);
+        self.override_dialog(&ctx);
         self.drop_overlay(&ctx);
         if self.job.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
